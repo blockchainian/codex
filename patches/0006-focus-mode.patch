@@ -1,10 +1,14 @@
 diff --git a/codex-rs/tui/src/app/history_ui.rs b/codex-rs/tui/src/app/history_ui.rs
-index ac38f1110f..532d09d29a 100644
+index 725751dc51..1b567c51f9 100644
 --- a/codex-rs/tui/src/app/history_ui.rs
 +++ b/codex-rs/tui/src/app/history_ui.rs
-@@ -21,7 +21,32 @@ pub(super) struct ThreadUsageStatusHistory {
-     pub(super) lines: Vec<HyperlinkLine>,
- }
+@@ -7,9 +7,37 @@
+ use super::view_history::HistoryOutput;
+ use super::view_history::HistoryPrint;
+ use super::*;
++use crate::terminal_hyperlinks::HyperlinkLine;
+ 
+ const DESKTOP_THREAD_OPENED_MESSAGE: &str = "Opened this session in the Desktop app.";
  
 +/// Tool activity that focus mode keeps out of the main view; the transcript still retains it.
 +fn is_hidden_activity(cell: &dyn HistoryCell) -> bool {
@@ -19,7 +23,7 @@ index ac38f1110f..532d09d29a 100644
 +        || cell.is::<history_cell::ComputerActivityCell>()
 +}
 +
- impl App {
++impl ThreadView {
 +    /// Main-view lines for a committed cell, empty for activity hidden by focus mode.
 +    pub(super) fn scrollback_lines(
 +        &self,
@@ -29,26 +33,18 @@ index ac38f1110f..532d09d29a 100644
 +        if self.chat_widget.focus_mode && is_hidden_activity(cell) {
 +            return Vec::new();
 +        }
-+        cell.display_hyperlink_lines_for_mode(width, self.chat_widget.history_render_mode())
++        cell.scrollback_lines(width, self.chat_widget.history_render_mode())
 +    }
++}
 +
-     pub(super) fn link_viewed_image(&self, cell: &mut dyn HistoryCell) {
+ impl App {
+     pub(super) fn link_viewed_image(&self, cell: &mut dyn HistoryCell, target: &AppServerTarget) {
          if let Some(image) = cell
-             .as_any_mut()
-@@ -97,7 +122,7 @@ impl App {
-         // Owned replay must not eagerly format every historical entry. Composite status cards are
-         // the only committed cells whose mutable usage data needs insertion-time bookkeeping.
-         let lines = if !deferred || cell.as_any().is::<history_cell::CompositeHistoryCell>() {
--            cell.display_hyperlink_lines_for_mode(width, self.chat_widget.history_render_mode())
-+            self.scrollback_lines(cell.as_ref(), width)
-         } else {
-             Vec::new()
-         };
 diff --git a/codex-rs/tui/src/app/resize_reflow.rs b/codex-rs/tui/src/app/resize_reflow.rs
-index d946ea41d0..9bf507fafc 100644
+index 42df68ee93..02f13089f7 100644
 --- a/codex-rs/tui/src/app/resize_reflow.rs
 +++ b/codex-rs/tui/src/app/resize_reflow.rs
-@@ -48,6 +48,7 @@ impl From<ratatui::layout::Size> for TerminalWidth {
+@@ -49,6 +49,7 @@ impl From<ratatui::layout::Size> for TerminalWidth {
  struct ReflowCellDisplay {
      lines: Vec<HyperlinkLine>,
      is_stream_continuation: bool,
@@ -56,25 +52,24 @@ index d946ea41d0..9bf507fafc 100644
  }
  
  /// Rendered transcript lines ready to be replayed into terminal scrollback.
-@@ -81,6 +82,12 @@ pub(super) fn trailing_run_start<T: 'static>(transcript_cells: &[Arc<dyn History
+@@ -89,6 +90,12 @@ impl App {
  }
  
- impl App {
+ impl super::ThreadView {
 +    fn history_cell_needs_separator(&self, cell: &dyn HistoryCell) -> bool {
 +        !self.chat_widget.focus_mode
 +            || !(cell.as_any().is::<history_cell::AgentMessageCell>()
 +                || cell.as_any().is::<history_cell::AgentMarkdownCell>())
 +    }
 +
-     pub(super) fn reset_history_emission_state(&mut self) {
-         self.has_emitted_history_lines = false;
-         self.deferred_history_lines.clear();
-@@ -92,10 +99,9 @@ impl App {
+     pub(super) fn display_lines_for_history_insert(
+         &mut self,
          cell: &dyn HistoryCell,
-         width: u16,
-     ) -> Vec<HyperlinkLine> {
--        let mut display =
--            cell.display_hyperlink_lines_for_mode(width, self.chat_widget.history_render_mode());
+@@ -101,9 +108,9 @@ impl super::ThreadView {
+                 self.native_history.streamed_width = None;
+             }
+         }
+-        let mut display = cell.scrollback_lines(width, self.chat_widget.history_render_mode());
 +        let mut display = self.scrollback_lines(cell, width);
          if !display.is_empty() && !cell.is_stream_continuation() {
 -            if self.has_emitted_history_lines {
@@ -82,24 +77,11 @@ index d946ea41d0..9bf507fafc 100644
                  display.insert(/*index*/ 0, HyperlinkLine::new(Line::from("")));
              } else {
                  self.has_emitted_history_lines = true;
-@@ -547,10 +553,7 @@ impl App {
-             .iter()
-             .rev()
-             .find_map(|cell| {
--                let lines = cell.display_hyperlink_lines_for_mode(
--                    width,
--                    self.chat_widget.history_render_mode(),
--                );
-+                let lines = self.scrollback_lines(cell.as_ref(), width);
-                 (!lines.is_empty()).then(|| super::history_ui::RenderedHistoryTail {
-                     cell: Arc::downgrade(cell),
-                     lines,
-@@ -664,12 +667,12 @@ impl App {
+@@ -658,11 +665,12 @@ impl App {
          while start > 0 {
              start -= 1;
              let cell = self.transcript_cells[start].clone();
--            let lines = cell
--                .display_hyperlink_lines_for_mode(width, self.chat_widget.history_render_mode());
+-            let lines = cell.scrollback_lines(width, self.chat_widget.history_render_mode());
 +            let lines = self.scrollback_lines(cell.as_ref(), width);
              rendered_rows += lines.len();
              cell_displays.push_front(ReflowCellDisplay {
@@ -109,15 +91,15 @@ index d946ea41d0..9bf507fafc 100644
              });
  
              if cell.as_any().is::<history_cell::ClearScreenHeader>() {
-@@ -694,6 +697,7 @@ impl App {
-                     self.chat_widget.history_render_mode(),
-                 ),
+@@ -684,6 +692,7 @@ impl App {
+             cell_displays.push_front(ReflowCellDisplay {
+                 lines: cell.scrollback_lines(width, self.chat_widget.history_render_mode()),
                  is_stream_continuation: cell.is_stream_continuation(),
 +                needs_separator: self.history_cell_needs_separator(cell.as_ref()),
              });
          }
  
-@@ -701,7 +705,7 @@ impl App {
+@@ -691,7 +700,7 @@ impl App {
          let mut reflowed_lines = Vec::new();
          for display in cell_displays {
              if !display.lines.is_empty() && !display.is_stream_continuation {
@@ -127,35 +109,35 @@ index d946ea41d0..9bf507fafc 100644
                  } else {
                      has_emitted_history_lines = true;
 diff --git a/codex-rs/tui/src/chatwidget.rs b/codex-rs/tui/src/chatwidget.rs
-index 0eb1bb5db6..e75a269473 100644
+index f3fb239f59..fb9f53cceb 100644
 --- a/codex-rs/tui/src/chatwidget.rs
 +++ b/codex-rs/tui/src/chatwidget.rs
-@@ -537,6 +537,7 @@ pub(crate) struct ChatWidget {
-     pub(crate) local_settings: crate::local_settings::LocalSettings,
+@@ -567,6 +567,7 @@ pub(crate) struct ChatWidget {
      pub(crate) config_panel_tui: codex_config::types::Tui,
+     pub(crate) config_panel_reasoning_summary: Option<(BackendId, Option<ReasoningSummary>)>,
      raw_output_mode: bool,
 +    pub(crate) focus_mode: bool,
      /// Runtime value resolved by core. `config.service_tier` remains the explicit user choice.
      effective_service_tier: Option<String>,
      /// The unmasked collaboration mode settings (always Default mode).
 diff --git a/codex-rs/tui/src/chatwidget/constructor.rs b/codex-rs/tui/src/chatwidget/constructor.rs
-index 9d1d4fa6f5..9299623a7c 100644
+index 2f80cfd093..b9eaf8f310 100644
 --- a/codex-rs/tui/src/chatwidget/constructor.rs
 +++ b/codex-rs/tui/src/chatwidget/constructor.rs
-@@ -121,6 +121,7 @@ impl ChatWidget {
-             }),
+@@ -182,6 +182,7 @@ impl ChatWidget {
              transcript: TranscriptState::new(active_cell),
              raw_output_mode: local_settings.tui.raw_output_mode,
+             needs_config_rebuild: false,
 +            focus_mode: true,
              config,
              local_settings,
              config_panel_tui,
 diff --git a/codex-rs/tui/src/chatwidget/rendering.rs b/codex-rs/tui/src/chatwidget/rendering.rs
-index a9cabfdeff..3e6de488a0 100644
+index 38ae7e96f1..ace54d4b45 100644
 --- a/codex-rs/tui/src/chatwidget/rendering.rs
 +++ b/codex-rs/tui/src/chatwidget/rendering.rs
-@@ -172,7 +172,10 @@ impl ChatWidget {
-             Some(cell) => RenderableItem::Owned(Box::new(TranscriptAreaRenderable {
+@@ -298,7 +298,10 @@ impl ChatWidget {
+                 bidi_layout: self.bidi_layout,
                  child: cell.as_ref(),
                  // The initial header becomes the first history cell, which has no leading separator.
 -                top: if cell.as_any().is::<history_cell::SessionHeaderHistoryCell>() {
@@ -167,10 +149,10 @@ index a9cabfdeff..3e6de488a0 100644
                  } else {
                      1
 diff --git a/codex-rs/tui/src/chatwidget/slash_dispatch.rs b/codex-rs/tui/src/chatwidget/slash_dispatch.rs
-index ee1c21bd40..16798e3d24 100644
+index edb506f8e7..d791a77e1a 100644
 --- a/codex-rs/tui/src/chatwidget/slash_dispatch.rs
 +++ b/codex-rs/tui/src/chatwidget/slash_dispatch.rs
-@@ -507,6 +507,13 @@ impl ChatWidget {
+@@ -576,6 +576,13 @@ impl ChatWidget {
                  let enabled = self.toggle_raw_output_mode_and_notify();
                  self.emit_raw_output_mode_changed(enabled);
              }
@@ -183,8 +165,8 @@ index ee1c21bd40..16798e3d24 100644
 +            }
              SlashCommand::Tui => self.show_tui_mode_picker(),
              SlashCommand::Diff => {
-                 self.add_diff_in_progress();
-@@ -1315,6 +1322,7 @@ impl ChatWidget {
+                 self.app_event_tx.send(AppEvent::OpenDiff {
+@@ -1409,6 +1416,7 @@ impl ChatWidget {
              | SlashCommand::Rollout
              | SlashCommand::Copy
              | SlashCommand::Raw
@@ -193,10 +175,10 @@ index ee1c21bd40..16798e3d24 100644
              | SlashCommand::Daybreak
              | SlashCommand::Diff
 diff --git a/codex-rs/tui/src/slash_command.rs b/codex-rs/tui/src/slash_command.rs
-index dd614df096..e79542cede 100644
+index ef63335e7e..be50b27d54 100644
 --- a/codex-rs/tui/src/slash_command.rs
 +++ b/codex-rs/tui/src/slash_command.rs
-@@ -50,6 +50,7 @@ pub enum SlashCommand {
+@@ -51,6 +51,7 @@ pub enum SlashCommand {
      Copy,
      Export,
      Raw,
@@ -204,7 +186,7 @@ index dd614df096..e79542cede 100644
      Tui,
      Diff,
      Mention,
-@@ -111,6 +112,7 @@ impl SlashCommand {
+@@ -114,6 +115,7 @@ impl SlashCommand {
              SlashCommand::Copy => "copy the last response or part of it",
              SlashCommand::Export => "export the conversation as markdown",
              SlashCommand::Raw => "toggle raw scrollback mode for copy-friendly terminal selection",
@@ -212,7 +194,7 @@ index dd614df096..e79542cede 100644
              SlashCommand::Tui => "choose the TUI mode for the next launch",
              SlashCommand::Diff => "show git diff (including untracked files)",
              SlashCommand::Mention => "mention a file",
-@@ -278,6 +280,7 @@ impl SlashCommand {
+@@ -299,6 +301,7 @@ impl SlashCommand {
              | SlashCommand::Permissions
              | SlashCommand::Copy
              | SlashCommand::Raw

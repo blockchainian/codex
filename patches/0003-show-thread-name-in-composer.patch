@@ -1,8 +1,8 @@
 diff --git a/codex-rs/tui/src/bottom_pane/chat_composer.rs b/codex-rs/tui/src/bottom_pane/chat_composer.rs
-index e6ad4d4be2..cd022ba5a0 100644
+index a82a687bc7..5ba12f956c 100644
 --- a/codex-rs/tui/src/bottom_pane/chat_composer.rs
 +++ b/codex-rs/tui/src/bottom_pane/chat_composer.rs
-@@ -384,6 +384,7 @@ use crate::keymap::KeymapContextSet;
+@@ -424,6 +424,7 @@ use crate::keymap::KeymapContextSet;
  use crate::keymap::RuntimeKeymap;
  use crate::keymap::VimNormalKeymap;
  use crate::keymap::user_bindings;
@@ -10,7 +10,7 @@ index e6ad4d4be2..cd022ba5a0 100644
  use crate::render::Insets;
  use crate::render::RectExt;
  use crate::render::renderable::Renderable;
-@@ -4937,6 +4938,23 @@ impl ChatComposer {
+@@ -4952,6 +4953,23 @@ impl ChatComposer {
              let style = Style::default().dim();
              buf.set_string(composer_rect.x, composer_rect.y, &rule, style);
              buf.set_string(composer_rect.x, composer_rect.bottom() - 1, &rule, style);
@@ -35,10 +35,10 @@ index e6ad4d4be2..cd022ba5a0 100644
          if let Some(previews) = options.image_previews {
              previews.render(
 diff --git a/codex-rs/tui/src/bottom_pane/chat_composer/footer_state.rs b/codex-rs/tui/src/bottom_pane/chat_composer/footer_state.rs
-index 85ba7e945e..0927c09f24 100644
+index 3867275e0f..8b96eb5604 100644
 --- a/codex-rs/tui/src/bottom_pane/chat_composer/footer_state.rs
 +++ b/codex-rs/tui/src/bottom_pane/chat_composer/footer_state.rs
-@@ -70,6 +70,7 @@ pub(crate) enum CommandPopupPlacement {
+@@ -74,6 +74,7 @@ pub(crate) enum CommandPopupPlacement {
  /// A borrowed presentation shared by measurement, painting, and cursor placement.
  #[derive(Clone, Copy, Default)]
  pub(crate) struct ComposerRenderOptions<'a> {
@@ -47,11 +47,11 @@ index 85ba7e945e..0927c09f24 100644
      pub(crate) max_height: Option<u16>,
      pub(crate) image_previews: Option<&'a crate::transcript_image::composer::ComposerImages>,
 diff --git a/codex-rs/tui/src/bottom_pane/mod.rs b/codex-rs/tui/src/bottom_pane/mod.rs
-index aef7c535b1..6c9622b8f6 100644
+index 33698b6d66..58174bbd12 100644
 --- a/codex-rs/tui/src/bottom_pane/mod.rs
 +++ b/codex-rs/tui/src/bottom_pane/mod.rs
-@@ -2564,6 +2564,7 @@ impl BottomPane {
-             } else if options.max_height.is_none()
+@@ -2824,6 +2824,7 @@ impl BottomPane {
+                 && options.stream_interrupt_key.is_none()
                  && options.image_previews.is_none()
                  && options.textarea_right_reserve == 0
 +                && options.thread_name.is_none()
@@ -59,14 +59,14 @@ index aef7c535b1..6c9622b8f6 100644
                  && options.footer.is_none()
                  && !options.separate_status_line
 diff --git a/codex-rs/tui/src/chatwidget/rendering.rs b/codex-rs/tui/src/chatwidget/rendering.rs
-index 8ab45414e5..c125770401 100644
+index a342189595..38ae7e96f1 100644
 --- a/codex-rs/tui/src/chatwidget/rendering.rs
 +++ b/codex-rs/tui/src/chatwidget/rendering.rs
-@@ -285,6 +285,7 @@ impl ChatWidget {
-             };
-             options.rendered_selection = Some(&self.rendered_selection);
-             options.image_previews = self.composer_images.as_ref();
+@@ -439,6 +439,7 @@ impl ChatWidget {
+                     .keymap()
+                     .primary_hint(KeymapContext::Chat, "interrupt_turn");
+             }
 +            options.thread_name = self.thread_name.as_deref();
              options.warning_count = self.warning_display_state.count;
              options.textarea_right_reserve = right_reserve;
-             options.separate_status_line = options.command_popup_placement
+             if let Some(pet) = &self.ambient_pet

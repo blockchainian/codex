@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_lifecycle.rs b/codex-rs/app-server/src/request_processors/thread_lifecycle.rs
-index b9062d6e7a..bfc418f77a 100644
+index 4f4e8eccb2..b6af147a9c 100644
 --- a/codex-rs/app-server/src/request_processors/thread_lifecycle.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_lifecycle.rs
-@@ -559,7 +559,7 @@ async fn start_listener(
+@@ -580,7 +580,7 @@ async fn start_listener(
                      };
                      if matches!(
                          &event.msg,
@@ -12,7 +12,7 @@ index b9062d6e7a..bfc418f77a 100644
                      {
                          continue;
 diff --git a/codex-rs/codex-api/src/sse/responses.rs b/codex-rs/codex-api/src/sse/responses.rs
-index 333c2aa322..3fb257539c 100644
+index e088937319..f6b3078fba 100644
 --- a/codex-rs/codex-api/src/sse/responses.rs
 +++ b/codex-rs/codex-api/src/sse/responses.rs
 @@ -110,6 +110,8 @@ pub fn spawn_response_stream(
@@ -24,7 +24,7 @@ index 333c2aa322..3fb257539c 100644
      #[serde(default)]
      usage: Option<ResponseCompletedUsage>,
      usage_metadata: Option<ResponseUsageMetadata>,
-@@ -501,6 +503,20 @@ pub fn process_responses_event(
+@@ -531,6 +533,20 @@ pub fn process_responses_event(
                          if let Some(metadata) = metadata {
                              resp.usage_metadata.get_or_insert_default().metadata = Some(metadata);
                          }
@@ -46,10 +46,20 @@ index 333c2aa322..3fb257539c 100644
                              response_id: resp.id,
                              token_usage: resp.usage.map(Into::into),
 diff --git a/codex-rs/rollout/src/policy.rs b/codex-rs/rollout/src/policy.rs
-index e62c423204..6a978e93d4 100644
+index 0a8f45b322..5fee6938a0 100644
 --- a/codex-rs/rollout/src/policy.rs
 +++ b/codex-rs/rollout/src/policy.rs
-@@ -137,7 +137,8 @@ fn persisted_event_msg(
+@@ -143,9 +143,6 @@ fn persisted_event_msg(
+     history_mode: ThreadHistoryMode,
+ ) -> Option<Cow<'_, EventMsg>> {
+     match ev {
+-        EventMsg::RawResponseCompleted(event) => {
+-            event.guardian.is_some().then_some(Cow::Borrowed(ev))
+-        }
+         EventMsg::ItemCompleted(event) => persisted_item_completed_event(ev, event, history_mode),
+         EventMsg::TokenCount(_)
+         | EventMsg::ThreadGoalUpdated(_)
+@@ -153,7 +150,8 @@ fn persisted_event_msg(
          | EventMsg::TurnAborted(_)
          | EventMsg::TurnStarted(_)
          | EventMsg::TurnComplete(_)
@@ -59,16 +69,8 @@ index e62c423204..6a978e93d4 100644
  
          // Only persist these legacy events when the thread's history mode is Legacy.
          // New, paginated rollouts persist ItemCompleted events with TurnItems.
-@@ -186,7 +187,6 @@ fn persisted_event_msg(
-         | EventMsg::AgentReasoningSectionBreak(_)
-         | EventMsg::PrivateSessionEvent(_)
-         | EventMsg::RawResponseItem(_)
--        | EventMsg::RawResponseCompleted(_)
-         | EventMsg::SessionConfigured(_)
-         | EventMsg::EnvironmentConnected(_)
-         | EventMsg::EnvironmentDisconnected(_)
 diff --git a/codex-rs/tui/src/bottom_pane/status_line_setup.rs b/codex-rs/tui/src/bottom_pane/status_line_setup.rs
-index 57fc2d569f..ac49ce51d7 100644
+index 3cf279393d..162ff5d9de 100644
 --- a/codex-rs/tui/src/bottom_pane/status_line_setup.rs
 +++ b/codex-rs/tui/src/bottom_pane/status_line_setup.rs
 @@ -123,6 +123,9 @@ pub(crate) enum StatusLineItem {
@@ -81,7 +83,7 @@ index 57fc2d569f..ac49ce51d7 100644
      /// Total tokens used in the current session.
      UsedTokens,
  
-@@ -212,6 +215,7 @@ impl StatusLineItem {
+@@ -219,6 +222,7 @@ impl StatusLineItem {
                  "Total context window size in tokens (omitted when unknown)"
              }
              StatusLineItem::ContextWindowUsage => "Current context tokens / window size",
@@ -89,7 +91,7 @@ index 57fc2d569f..ac49ce51d7 100644
              StatusLineItem::UsedTokens => "Total tokens used in session (omitted when zero)",
              StatusLineItem::TotalInputTokens => "Total input tokens used in session",
              StatusLineItem::TotalOutputTokens => "Total output tokens used in session",
-@@ -261,6 +265,7 @@ impl StatusLineItem {
+@@ -268,6 +272,7 @@ impl StatusLineItem {
              StatusLineItem::CodexVersion => StatusSurfacePreviewItem::CodexVersion,
              StatusLineItem::ContextWindowSize => StatusSurfacePreviewItem::ContextWindowSize,
              StatusLineItem::ContextWindowUsage => StatusSurfacePreviewItem::ContextWindowUsage,
@@ -98,10 +100,10 @@ index 57fc2d569f..ac49ce51d7 100644
              StatusLineItem::TotalInputTokens => StatusSurfacePreviewItem::TotalInputTokens,
              StatusLineItem::TotalOutputTokens => StatusSurfacePreviewItem::TotalOutputTokens,
 diff --git a/codex-rs/tui/src/bottom_pane/status_line_style.rs b/codex-rs/tui/src/bottom_pane/status_line_style.rs
-index 7a2c01ec7f..6ac6196df3 100644
+index 79aac3d286..40cf0e067a 100644
 --- a/codex-rs/tui/src/bottom_pane/status_line_style.rs
 +++ b/codex-rs/tui/src/bottom_pane/status_line_style.rs
-@@ -59,6 +59,7 @@ impl StatusLineAccent {
+@@ -64,6 +64,7 @@ impl StatusLineAccent {
              | StatusLineItem::ContextUsed
              | StatusLineItem::ContextWindowSize
              | StatusLineItem::ContextWindowUsage
@@ -109,7 +111,7 @@ index 7a2c01ec7f..6ac6196df3 100644
              | StatusLineItem::UsedTokens
              | StatusLineItem::TotalInputTokens
              | StatusLineItem::TotalOutputTokens
-@@ -174,7 +175,14 @@ where
+@@ -179,7 +180,14 @@ where
          if item == StatusLineItem::PullRequestNumber {
              line.push_span(Span::styled(text, style.underlined()), pull_request_url);
          } else {
@@ -126,10 +128,10 @@ index 7a2c01ec7f..6ac6196df3 100644
      }
  
 diff --git a/codex-rs/tui/src/bottom_pane/status_surface_preview.rs b/codex-rs/tui/src/bottom_pane/status_surface_preview.rs
-index 302b409cb8..588c535abd 100644
+index 854720fb27..39c75e51e8 100644
 --- a/codex-rs/tui/src/bottom_pane/status_surface_preview.rs
 +++ b/codex-rs/tui/src/bottom_pane/status_surface_preview.rs
-@@ -28,6 +28,7 @@ pub(crate) enum StatusSurfacePreviewItem {
+@@ -33,6 +33,7 @@ pub(crate) enum StatusSurfacePreviewItem {
      CodexVersion,
      ContextWindowSize,
      ContextWindowUsage,
@@ -137,7 +139,7 @@ index 302b409cb8..588c535abd 100644
      UsedTokens,
      TotalInputTokens,
      TotalOutputTokens,
-@@ -69,6 +70,7 @@ impl StatusSurfacePreviewItem {
+@@ -74,6 +75,7 @@ impl StatusSurfacePreviewItem {
              StatusSurfacePreviewItem::CodexVersion => "0.0.0",
              StatusSurfacePreviewItem::ContextWindowSize => "0 window",
              StatusSurfacePreviewItem::ContextWindowUsage => "0/0",
@@ -145,7 +147,7 @@ index 302b409cb8..588c535abd 100644
              StatusSurfacePreviewItem::UsedTokens => "0 used",
              StatusSurfacePreviewItem::TotalInputTokens => "0 in",
              StatusSurfacePreviewItem::TotalOutputTokens => "0 out",
-@@ -110,6 +112,7 @@ impl StatusSurfacePreviewItem {
+@@ -115,6 +117,7 @@ impl StatusSurfacePreviewItem {
              Self::CodexVersion,
              Self::ContextWindowSize,
              Self::ContextWindowUsage,
@@ -154,10 +156,10 @@ index 302b409cb8..588c535abd 100644
              Self::TotalInputTokens,
              Self::TotalOutputTokens,
 diff --git a/codex-rs/tui/src/chatwidget/protocol.rs b/codex-rs/tui/src/chatwidget/protocol.rs
-index 3f1ea5a7c3..9c0e49f111 100644
+index 6de1df22c5..92abf433cc 100644
 --- a/codex-rs/tui/src/chatwidget/protocol.rs
 +++ b/codex-rs/tui/src/chatwidget/protocol.rs
-@@ -58,6 +58,14 @@ impl ChatWidget {
+@@ -90,6 +90,14 @@ impl ChatWidget {
                      );
                  }
              }
@@ -172,7 +174,7 @@ index 3f1ea5a7c3..9c0e49f111 100644
              ServerNotification::ThreadTokenUsageUpdated(notification) => {
                  self.set_token_info(Some(token_usage_info_from_app_server(
                      notification.token_usage,
-@@ -405,7 +413,6 @@ impl ChatWidget {
+@@ -469,7 +477,6 @@ impl ChatWidget {
              | ServerNotification::ThreadUnarchived(_)
              | ServerNotification::ThreadAttachmentUpdated(_)
              | ServerNotification::RawResponseItemCompleted(_)
@@ -181,10 +183,10 @@ index 3f1ea5a7c3..9c0e49f111 100644
              | ServerNotification::ProcessOutputDelta(_)
              | ServerNotification::ProcessExited(_)
 diff --git a/codex-rs/tui/src/chatwidget/session_flow.rs b/codex-rs/tui/src/chatwidget/session_flow.rs
-index 57376049a2..3777985f43 100644
+index 7e658797ff..c8a8187c7d 100644
 --- a/codex-rs/tui/src/chatwidget/session_flow.rs
 +++ b/codex-rs/tui/src/chatwidget/session_flow.rs
-@@ -90,6 +90,11 @@ impl ChatWidget {
+@@ -131,6 +131,11 @@ impl ChatWidget {
          self.set_skills(/*skills*/ None);
          self.session_network_proxy = session.network_proxy.clone();
          let previous_thread_id = self.thread_id;
@@ -196,9 +198,6 @@ index 57376049a2..3777985f43 100644
          if previous_thread_id != Some(session.thread_id) || self.cloud_picker_selection.is_some() {
              self.dismiss_stale_model_picker();
          }
-         let connector_scope_changed = previous_thread_id != Some(session.thread_id)
-             || self.config.cwd.as_path() != session.cwd.as_path();
-         self.thread_id = Some(session.thread_id);
 diff --git a/codex-rs/tui/src/chatwidget/status_state.rs b/codex-rs/tui/src/chatwidget/status_state.rs
 index f7b465df85..2bb7e7c7ce 100644
 --- a/codex-rs/tui/src/chatwidget/status_state.rs
@@ -277,7 +276,7 @@ index f7b465df85..2bb7e7c7ce 100644
 +                            .timestamp(),
 +                    );
 +                }
-+                Ok(RolloutItem::EventMsg(EventMsg::RawResponseCompleted(event))) => {
++                Ok(RolloutItem::EventMsg { event: EventMsg::RawResponseCompleted(event), .. }) => {
 +                    self.record_response(
 +                        event.response_id,
 +                        event.usage_metadata.and_then(|usage| usage.metadata),
@@ -294,10 +293,10 @@ index f7b465df85..2bb7e7c7ce 100644
          self.current_status = status;
      }
 diff --git a/codex-rs/tui/src/chatwidget/status_surfaces.rs b/codex-rs/tui/src/chatwidget/status_surfaces.rs
-index e589fe504b..320e1dd89a 100644
+index 63d62004d6..c2d797873a 100644
 --- a/codex-rs/tui/src/chatwidget/status_surfaces.rs
 +++ b/codex-rs/tui/src/chatwidget/status_surfaces.rs
-@@ -255,7 +255,13 @@ impl ChatWidget {
+@@ -266,7 +266,13 @@ impl ChatWidget {
          let now = Instant::now();
          self.terminal_title_next_refresh = self
              .terminal_title_animation_interval_with_selections(selections)
@@ -312,7 +311,7 @@ index e589fe504b..320e1dd89a 100644
          if selections.terminal_title_items.is_empty() {
              if let Err(err) = self.clear_managed_terminal_title() {
                  tracing::debug!(error = %err, "failed to clear terminal title");
-@@ -311,6 +317,12 @@ impl ChatWidget {
+@@ -322,6 +328,12 @@ impl ChatWidget {
          let selections = self.status_surface_selections();
          self.warn_invalid_terminal_title_items_once(&selections.invalid_terminal_title_items);
          self.sync_status_surface_shared_state(&selections);
@@ -325,7 +324,7 @@ index e589fe504b..320e1dd89a 100644
          self.refresh_terminal_title_from_selections(&selections);
      }
  
-@@ -804,6 +816,32 @@ impl ChatWidget {
+@@ -899,6 +911,32 @@ impl ChatWidget {
                  let window = format_tokens_compact(self.status_line_context_window_size()?);
                  Some(format!("{used}/{window}").to_ascii_lowercase())
              }
@@ -358,7 +357,7 @@ index e589fe504b..320e1dd89a 100644
              StatusLineItem::TotalInputTokens => (!self.token_usage_pending).then(|| {
                  format!(
                      "{} in",
-@@ -885,6 +923,7 @@ impl ChatWidget {
+@@ -976,6 +1014,7 @@ impl ChatWidget {
              StatusSurfacePreviewItem::CodexVersion => StatusLineItem::CodexVersion,
              StatusSurfacePreviewItem::ContextWindowSize => StatusLineItem::ContextWindowSize,
              StatusSurfacePreviewItem::ContextWindowUsage => StatusLineItem::ContextWindowUsage,

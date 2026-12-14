@@ -1,8 +1,8 @@
 diff --git a/codex-rs/config/src/tui_keymap.rs b/codex-rs/config/src/tui_keymap.rs
-index 156d106be4..3937ce885f 100644
+index 383ce17689..5fcd11142d 100644
 --- a/codex-rs/config/src/tui_keymap.rs
 +++ b/codex-rs/config/src/tui_keymap.rs
-@@ -191,6 +191,8 @@ pub struct TuiGlobalKeymap {
+@@ -211,6 +211,8 @@ pub struct TuiGlobalKeymap {
      pub toggle_raw_output: Option<KeybindingsSpec>,
      /// Switch between a side conversation and its parent without closing either.
      pub toggle_side_conversation: Option<KeybindingsSpec>,
@@ -12,13 +12,18 @@ index 156d106be4..3937ce885f 100644
  
  /// Chat context keybindings.
 diff --git a/codex-rs/tui/src/app/input.rs b/codex-rs/tui/src/app/input.rs
-index 025a7c3916..fe074fb6eb 100644
+index a05a09d846..4530e871f1 100644
 --- a/codex-rs/tui/src/app/input.rs
 +++ b/codex-rs/tui/src/app/input.rs
-@@ -7 +7,2 @@
+@@ -4,6 +4,7 @@
+ //! entry, Ctrl-L clear, external editor launch, agent navigation shortcuts, and legacy Vim
+ //! Escape recovery for the active composer or command-center rename editor.
+ 
 +use super::agent_picker::AGENT_PICKER_VIEW_ID;
  use super::*;
-@@ -636,6 +637,13 @@ impl App {
+ use crate::app_backtrack::SIDE_EDIT_PREVIOUS_UNAVAILABLE_MESSAGE;
+ use crate::keymap::KeymapContextSet;
+@@ -825,6 +826,13 @@ impl App {
              return;
          }
  
@@ -32,7 +37,7 @@ index 025a7c3916..fe074fb6eb 100644
          let app_keymap_shortcuts_available = self.app_keymap_shortcuts_available();
          if app_keymap_shortcuts_available
              && self
-@@ -758,6 +766,15 @@ impl App {
+@@ -963,6 +971,15 @@ impl App {
          app_server: &mut AppServerSession,
          key_event: KeyEvent,
      ) -> bool {
@@ -47,12 +52,12 @@ index 025a7c3916..fe074fb6eb 100644
 +        }
          if self.keymap.app.open_warnings.is_pressed(key_event) {
              self.verify_managed_daemon().await;
-             self.chat_widget.open_warnings(&self.transcript_cells);
+             self.open_warnings();
 diff --git a/codex-rs/tui/src/chatwidget/interaction.rs b/codex-rs/tui/src/chatwidget/interaction.rs
-index e203af6542..141e569655 100644
+index be786d5751..f6d3ab1c94 100644
 --- a/codex-rs/tui/src/chatwidget/interaction.rs
 +++ b/codex-rs/tui/src/chatwidget/interaction.rs
-@@ -454,6 +454,17 @@ impl ChatWidget {
+@@ -565,6 +565,17 @@ impl ChatWidget {
          self.bottom_pane.selected_index_for_present_view(view_id)
      }
  
@@ -71,10 +76,10 @@ index e203af6542..141e569655 100644
          self.bottom_pane.selected_index_for_active_view(view_id)
      }
 diff --git a/codex-rs/tui/src/keymap.rs b/codex-rs/tui/src/keymap.rs
-index 77a87b9e8b..182b1d58a3 100644
+index b70728921f..0ec8fe1ead 100644
 --- a/codex-rs/tui/src/keymap.rs
 +++ b/codex-rs/tui/src/keymap.rs
-@@ -142,6 +142,8 @@ pub(crate) struct AppKeymap {
+@@ -158,6 +158,8 @@ pub(crate) struct AppKeymap {
      pub(crate) toggle_raw_output: Vec<KeyBinding>,
      /// Switch between a side conversation and its parent without closing either.
      pub(crate) toggle_side_conversation: Vec<KeyBinding>,
@@ -83,7 +88,7 @@ index 77a87b9e8b..182b1d58a3 100644
  }
  
  /// Chat-level keybindings evaluated at the app event layer.
-@@ -888,6 +890,16 @@ impl RuntimeKeymap {
+@@ -1004,6 +1006,16 @@ impl RuntimeKeymap {
                      "tui.keymap.global.toggle_side_conversation",
                  )?
              },
@@ -100,7 +105,7 @@ index 77a87b9e8b..182b1d58a3 100644
          };
  
          // Voice yields to explicitly configured shortcuts and chord prefixes.
-@@ -1823,6 +1835,8 @@ impl RuntimeKeymap {
+@@ -2046,6 +2058,8 @@ impl RuntimeKeymap {
                  toggle_fast_mode: default_bindings![],
                  toggle_raw_output: default_bindings![alt(KeyCode::Char('r'))],
                  toggle_side_conversation: default_bindings![ctrl(KeyCode::Char('/'))],
@@ -109,20 +114,16 @@ index 77a87b9e8b..182b1d58a3 100644
              },
              chords: Arc::default(),
              chat: ChatKeymap {
-@@ -2165,10 +2179,12 @@ impl RuntimeKeymap {
-         for (action, bindings) in [
-             ("global.change_host", &self.app.change_host),
-             (
-                 "global.choose_cloud_environment",
+@@ -2493,6 +2507,8 @@ on another keyboard layout. Choose an ASCII key for consent actions."
                  &self.app.choose_cloud_environment,
              ),
              ("global.open_agents", &self.app.open_agents),
 +            ("global.toggle_subagents", &self.app.toggle_subagents),
 +            ("global.open_main_agent", &self.app.open_main_agent),
+             ("chat.scroll_up", &self.chat.scroll_up),
+             ("chat.scroll_down", &self.chat.scroll_down),
              ("global.focus_main_composer", &self.app.focus_main_composer),
-             (
-                 "global.focus_sidebar_content",
-@@ -2242,6 +2258,8 @@ impl RuntimeKeymap {
+@@ -2588,6 +2604,8 @@ on another keyboard layout. Choose an ASCII key for consent actions."
              ("copy", self.app.copy.as_slice()),
              ("clear_terminal", self.app.clear_terminal.as_slice()),
              ("toggle_vim_mode", self.app.toggle_vim_mode.as_slice()),
@@ -132,10 +133,10 @@ index 77a87b9e8b..182b1d58a3 100644
              ("toggle_raw_output", self.app.toggle_raw_output.as_slice()),
              ("toggle_side_conversation", side_toggle_bindings.as_slice()),
 diff --git a/codex-rs/tui/src/keymap/bindings.rs b/codex-rs/tui/src/keymap/bindings.rs
-index 30dfd90954..27a69c90d5 100644
+index 26a5f9a4d2..73724593a6 100644
 --- a/codex-rs/tui/src/keymap/bindings.rs
 +++ b/codex-rs/tui/src/keymap/bindings.rs
-@@ -334,6 +334,8 @@ define_runtime_action_bindings! {
+@@ -363,6 +363,8 @@ define_runtime_action_bindings! {
          toggle_fast_mode,
          toggle_raw_output,
          toggle_side_conversation,
@@ -143,4 +144,4 @@ index 30dfd90954..27a69c90d5 100644
 +        open_main_agent,
      ],
      "chat" => Chat, chat, chat [
-         open_presets,
+         scroll_up,

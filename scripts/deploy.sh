@@ -107,10 +107,20 @@ unset V8_FROM_SOURCE
 cd "$codex_rs_dir"
 RUSTY_V8_ARCHIVE="$archive_path" \
 RUSTY_V8_SRC_BINDING_PATH="$binding_path" \
+CARGO_PROFILE_RELEASE_LTO=false \
+CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
+CARGO_PROFILE_RELEASE_DEBUG=0 \
+CARGO_PROFILE_RELEASE_OPT_LEVEL=1 \
+CARGO_PROFILE_RELEASE_INCREMENTAL=true \
     cargo build --release \
         --bin codex \
         --bin codex-code-mode-host \
         --bin codex-responses-api-proxy
+
+incremental_dir="$CARGO_TARGET_DIR/release/incremental"
+if [[ -d "$incremental_dir" ]]; then
+    find "$incremental_dir" -mindepth 1 -maxdepth 1 -type d -mtime +7 -exec rm -rf {} +
+fi
 
 for binary in codex codex-code-mode-host codex-responses-api-proxy; do
     path="$CARGO_TARGET_DIR/release/$binary"
