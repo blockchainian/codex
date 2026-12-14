@@ -107,6 +107,8 @@ unset V8_FROM_SOURCE
 cd "$codex_rs_dir"
 RUSTY_V8_ARCHIVE="$archive_path" \
 RUSTY_V8_SRC_BINDING_PATH="$binding_path" \
+CARGO_PROFILE_RELEASE_LTO=false \
+CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
     cargo build --release \
         --bin codex \
         --bin codex-code-mode-host \
