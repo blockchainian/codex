@@ -276,7 +276,7 @@ index f7b465df85..2bb7e7c7ce 100644
 +                            .timestamp(),
 +                    );
 +                }
-+                Ok(RolloutItem::EventMsg(EventMsg::RawResponseCompleted(event))) => {
++                Ok(RolloutItem::EventMsg { event: EventMsg::RawResponseCompleted(event), .. }) => {
 +                    self.record_response(
 +                        event.response_id,
 +                        event.usage_metadata.and_then(|usage| usage.metadata),
