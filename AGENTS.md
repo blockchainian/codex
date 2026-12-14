@@ -58,7 +58,8 @@ If other patches changed while you were developing, test the complete stack in a
 > Failures preserve diagnostic state; inspect or save it before retrying.  
 > A successful deploy cleans only the build worktree, after a successful daemon restart when binaries or links changed.
 
-- `./scripts/deploy.sh` — builds the committed submodule version in `.worktrees/build`, installs it, and restarts the daemon, sharing the `official/codex-rs/target` cache
+- `./scripts/deploy.sh` — builds the committed submodule version in `.worktrees/build`, installs it and its `local.codex-app-server-daemon` launchd agent, and restarts the daemon, sharing the `official/codex-rs/target` cache
+- `python3 ./scripts/daemon.py` — installs or updates the `local.codex-app-server-daemon` launchd agent
 - `cat ~/.codex/app-server-daemon/customized-app-server.stderr.log` — shows the final result: `COMPLETE`, `FAILED`, or `TIMEOUT`
 
 The deploy needs a clean repository and a clean `official/` at the committed pointer. It takes the package version from the latest stable official release tag, and installs the binaries to `~/.local/share/codex-customized/bin`.

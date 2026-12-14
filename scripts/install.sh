@@ -71,6 +71,8 @@ for binary in "${binaries[@]}"; do
     done
 done
 
+python3 "$script_dir/daemon.py" "$install_dir/codex"
+
 finish_args=(--codex "$install_dir/codex" --worktree "$build_dir")
 if [[ "$changed" == true ]]; then
     echo "Installed $version to $install_dir"
