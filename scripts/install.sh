@@ -67,9 +67,8 @@ for binary in "${binaries[@]}"; do
     cp "$source_dir/$binary" "$temp"
     chmod 0755 "$temp"
 
-    identifier="com.blockchainian.$binary"
-    requirement="$signer and identifier \"$identifier\""
-    codesign --force --sign "$identity" --identifier "$identifier" --timestamp=none "$temp"
+    requirement="$signer and identifier \"$binary\""
+    codesign --force --sign "$identity" --identifier "$binary" --timestamp=none "$temp"
     codesign --verify --strict -R="$requirement" "$temp"
 
     # The CMS signature can change on each signing even when the executable is identical.
