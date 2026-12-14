@@ -109,6 +109,9 @@ RUSTY_V8_ARCHIVE="$archive_path" \
 RUSTY_V8_SRC_BINDING_PATH="$binding_path" \
 CARGO_PROFILE_RELEASE_LTO=false \
 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
+CARGO_PROFILE_RELEASE_DEBUG=0 \
+CARGO_PROFILE_RELEASE_OPT_LEVEL=1 \
+CARGO_PROFILE_RELEASE_INCREMENTAL=true \
     cargo build --release \
         --bin codex \
         --bin codex-code-mode-host \
