@@ -13,6 +13,17 @@ copy_temps=()
 copy_names=()
 
 fail() { echo "install.sh: $*" >&2; exit 1; }
+read_hashes() {
+    local file="$1" arch list hash
+    local -a architectures
+    list="$(lipo -archs "$file")" || return 1
+    read -r -a architectures <<< "$list"
+    for arch in "${architectures[@]}"; do
+        hash="$(codesign --display --arch "$arch" --verbose=4 "$file" 2>&1 | sed -n 's/^CDHash=//p')" || return 1
+        [[ "$hash" =~ ^[[:xdigit:]]{40}$ ]] || return 1
+        printf '%s %s\n' "$arch" "$hash"
+    done
+}
 cleanup() {
     for path in "${staged[@]-}"; do
         [[ -n "$path" ]] || continue
@@ -41,17 +52,35 @@ done
 version="$("$source_dir/codex" --version)"
 [[ "$version" == codex-cli\ * ]] || fail "unexpected version: $version"
 
+identity="${CODEX_SIGN_IDENTITY:-}"
+if [[ -z "$identity" ]]; then
+    identity="$(security find-identity -v -p codesigning | awk '$1 ~ /^[0-9]+\)$/ && length($2) == 40 { print $2 }')"
+fi
+[[ "$identity" =~ ^[[:xdigit:]]{40}$ ]] || fail "set CODEX_SIGN_IDENTITY to the SHA-1 fingerprint of an Apple code-signing identity"
+signer="anchor apple generic and certificate leaf = H\"$identity\""
+
 mkdir -p "$install_dir" "${link_dirs[@]}"
 changed=false
 for binary in "${binaries[@]}"; do
-    if ! cmp -s "$source_dir/$binary" "$install_dir/$binary"; then
-        temp="$(mktemp "$install_dir/.$binary.XXXXXX")"
-        staged+=("$temp")
-        copy_temps+=("$temp")
-        copy_names+=("$binary")
-        cp "$source_dir/$binary" "$temp"
-        chmod 0755 "$temp"
+    temp="$(mktemp "$install_dir/.$binary.XXXXXX")"
+    staged+=("$temp")
+    cp "$source_dir/$binary" "$temp"
+    chmod 0755 "$temp"
+
+    identifier="com.blockchainian.$binary"
+    requirement="$signer and identifier \"$identifier\""
+    codesign --force --sign "$identity" --identifier "$identifier" --timestamp=none "$temp"
+    codesign --verify --strict -R="$requirement" "$temp"
+
+    # The CMS signature can change on each signing even when the executable is identical.
+    signed_hashes="$(read_hashes "$temp")" || fail "cannot read code directory hashes: $binary"
+    if codesign --verify --strict -R="$requirement" "$install_dir/$binary" 2>/dev/null &&
+        [[ "$(read_hashes "$install_dir/$binary")" == "$signed_hashes" ]]; then
+        continue
     fi
+
+    copy_temps+=("$temp")
+    copy_names+=("$binary")
 done
 for index in "${!copy_temps[@]}"; do
     mv -f "${copy_temps[$index]}" "$install_dir/${copy_names[$index]}"
