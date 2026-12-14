@@ -1,11 +1,11 @@
 diff --git a/codex-rs/tui/src/app.rs b/codex-rs/tui/src/app.rs
-index 7ba5d4b6da..81f5e1f664 100644
+index 173089e850..daa54b4acb 100644
 --- a/codex-rs/tui/src/app.rs
 +++ b/codex-rs/tui/src/app.rs
-@@ -1246,12 +1246,12 @@ impl App {
-             &mut self.agents_overview.rendered_full_screen,
+@@ -1703,12 +1703,12 @@ impl App {
              dashboard_visible,
          );
+         let width = self.inline_backdrop_width(screen_size.width);
 -        // Full-height inline overlays scroll history off screen without a terminal resize.
 -        // Rebuild it once when returning to a content-height chat viewport.
 +        // Shrinking a bottom-aligned viewport exposes cleared rows above it.
@@ -13,17 +13,17 @@ index 7ba5d4b6da..81f5e1f664 100644
          let restoring_inline_viewport = !tui.is_alt_screen_active()
 -            && tui.terminal.viewport_area.height == screen_size.height
 +            && tui.terminal.viewport_area.bottom() == screen_size.height
-             && self.with_chat_widget_frame(screen_size.width, |height, _| height)
+             && self.with_chat_widget_frame(screen_size.width, width, |height, _| height)
 -                < screen_size.height;
 +                < tui.terminal.viewport_area.height;
          if !dashboard_visible && (dashboard_was_visible || restoring_inline_viewport) {
              self.schedule_immediate_resize_reflow(tui);
              self.maybe_run_resize_reflow(tui, screen_size)?;
 diff --git a/codex-rs/tui/src/tui.rs b/codex-rs/tui/src/tui.rs
-index 2a573f1e97..38cfc820cf 100644
+index 5c81de2f6d..087f0e4d3b 100644
 --- a/codex-rs/tui/src/tui.rs
 +++ b/codex-rs/tui/src/tui.rs
-@@ -1224,7 +1224,6 @@ impl Tui {
+@@ -1541,7 +1541,6 @@ impl Tui {
          scrollback: ScrollbackStrategy,
      ) -> Result<bool> {
          let terminal_height_shrank = screen_size.height < terminal.last_known_screen_size.height;
@@ -31,7 +31,7 @@ index 2a573f1e97..38cfc820cf 100644
          let viewport_was_bottom_aligned =
              terminal.viewport_area.bottom() == terminal.last_known_screen_size.height;
          let previous_area = terminal.viewport_area;
-@@ -1240,7 +1239,7 @@ impl Tui {
+@@ -1557,7 +1556,7 @@ impl Tui {
                  scrollback.grow_viewport(terminal, area.top(), screen_size, scroll_by)?;
              }
              area.y = screen_size.height - area.height;
