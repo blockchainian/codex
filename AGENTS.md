@@ -1,81 +1,63 @@
 # AGENTS.md
 
-> Before working in a Codex source worktree, read its `AGENTS.md`.
-
-This repo is `blockchainian/codex`, personal patches and build tooling for OpenAI Codex.
-
-说中文，别废话；准确完成任务，保护不属于本次工作的修改。
+This repository contains personal patches for OpenAI Codex, the workflow to build and install them, and an overload-retry proxy. See [README.md](README.md) for usage.
 
 ## Modules
 
-- patches/ -- ordered personal patches
-- scripts/ -- develop, check, and deploy tools
-- official/ -- the `https://github.com/openai/codex.git` submodule; its committed pointer is the build baseline
-- .worktrees/ -- disposable worktrees: `build`, `develop`, `check-patches`
-
-Keep only personal patches, workflow scripts, and their documentation here. Never import upstream source or history.
-
-## Development
-
-Keep `official/` clean; develop only in the worktree created by `scripts/develop.sh`.
-
-Export a new patch relative to the committed patched development baseline, never relative to the unpatched official tree. Export before committing in the worktree, so `HEAD` still names that baseline.
-
-Keep patches focused. Do not put generated workspace version or lockfile changes into a feature patch. Intentional dependency changes must follow upstream dependency and lockfile rules.
-
-Apply patches in filename order. To change an existing patch, recreate the baseline before it and amend that patch. Never add a patch that undoes another.
-
-If other patches changed while you were developing, test the complete stack in a fresh worktree.
+| Module | What it does |
+|---|---|
+| [proxy](proxy/AGENTS.md) | Retries Codex requests that are overloaded before output starts. |
+| patches/ | Ordered personal patches. |
+| official/ | Official codex repo. Its committed pointer is the build baseline. |
+| .worktrees/ | Holds the disposable `build` and `develop` worktrees. |
 
 ## Tools
 
-### Set up official Codex
+The normal sequence is [Upgrade](#upgrade), [Build](#build), [Install](#install). Run commands from the repository root.
 
-- `git clone --recurse-submodules https://github.com/blockchainian/codex.git` — clones the repo with the submodule
-- `git submodule update --init official` — fetches the submodule in an existing clone
+### Upgrade
 
-### Upgrade official Codex
+Fetch the requested `rust-vX.Y.Z` tag in `official/` and check it out detached. Never use `git submodule update --remote`. Once the build passes, commit the new submodule pointer with any patch fixes.
 
-> Never run `git submodule update --remote`; builds must use the committed pointer.  
-> To abandon an upgrade, preserve any changes, then run `git submodule update official`.
+### Build
 
-- `git -C official fetch origin main` — fetches the latest official commits
-- `git -C official checkout --detach origin/main` — moves the submodule to them
-- `./scripts/check-patches.sh` — checks the patches against the new baseline; a conflict leaves `.worktrees/check-patches` for inspection
-- `git add official patches` — stages the pointer and the repaired patches for one commit
+Create a detached worktree of `official/` at `.worktrees/build` using the requested release tag. For a feature, use the committed `official/` revision from `git rev-parse HEAD:official`.
 
-### Develop a patch
+Apply the numbered patches in filename order with `git apply --index`. If a patch fails, [fix it](#fix-patches) and apply again from a clean baseline.
 
-- `./scripts/develop.sh` — creates the development worktree in `.worktrees/develop`, with all patches committed as the baseline
-- `git add <feature-files>` — stages the feature in the worktree root, including new files and snapshot updates
-- `git diff --binary --cached HEAD > ../../patches/<NNNN>-<name>.patch` — exports the staged feature as a patch
+From `.worktrees/build/codex-rs`, build the release binaries:
 
-### Deploy
+```sh
+cargo build --release --bin codex --bin codex-code-mode-host
+```
 
-> Never edit a worktree during an active deploy.  
-> Never use broad cleanup against a development worktree.  
-> Do not start another deploy until the log shows a result; the daemon restart runs detached, with a 120-second deadline.  
-> Failures preserve diagnostic state; inspect or save it before retrying.  
-> A successful deploy cleans only the build worktree, after a successful daemon restart when binaries or links changed.
+If the build needs sandbox V8 artifacts, set `RUSTY_V8_ARCHIVE` and `RUSTY_V8_SRC_BINDING_PATH` to verified upstream artifacts that match the source.
 
-- `./scripts/deploy.sh` — builds the committed submodule version in `.worktrees/build`, installs it and its `local.codex-app-server-daemon` launchd agent, and restarts the daemon, sharing the `official/codex-rs/target` cache
-- `python3 ./scripts/daemon.py` — installs or updates the `local.codex-app-server-daemon` launchd agent
-- `cat ~/.codex/app-server-daemon/customized-app-server.stderr.log` — shows the final result: `COMPLETE`, `FAILED`, or `TIMEOUT`
+### Install
 
-The deploy needs a clean repository and a clean `official/` at the committed pointer. It takes the package version from the latest stable official release tag, and installs the binaries to `~/.local/share/codex-customized/bin`.
+- Sign `codex` and `codex-code-mode-host` with the existing Apple code-signing identity and verify their signatures.
+- Install the binaries in `~/.local/share/codex-customized/bin`.
+- Update their symlinks in `~/.local/bin`.
+- Verify the installed version with `~/.local/bin/codex --version`.
 
-## Checks
+### Fix patches
 
-> TUI tests: judge a patch by diffing failure lists against the baseline in a scratch worktree.
+- Preserve the patch's intent and keep compatibility changes minimal.
+- Amend the existing patch relative to its preceding patched baseline.
+- Apply the whole stack again in filename order.
 
-Keep this repository's own checks minimal.
+### Develop
 
-- **patches**: `./scripts/check-patches.sh`
-- **Codex**: the relevant upstream tests
+Follow this workflow when a feature is requested.
 
-## Version control
+1. In `.worktrees/develop`, use the current committed `official/` revision and commit the existing patches as the baseline.
+2. Make the smallest change that implements the feature and export it relative to the patched baseline.
+3. Test the feature and commit its patch to this repository.
+4. Build the committed patch stack at the same revision and [install](#install) the result.
 
-- Commit each coherent verified change and push it to this repository.
-- Commit `official` pointer changes when upgrading upstream.
-- Preserve all existing stashes and local upstream branches.
+## Development
+
+- Keep `official/` clean and develop only in `.worktrees/develop`.
+- Do not put generated workspace version or lockfile changes into a feature patch.
 - Never push personal development commits to the official remote.
+- Keep this repository's own checks minimal.
