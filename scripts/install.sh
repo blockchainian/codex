@@ -99,7 +99,7 @@ for binary in "${binaries[@]}"; do
     done
 done
 
-python3 "$script_dir/daemon.py" "$install_dir/codex"
+python3 "$script_dir/daemon.py"
 
 finish_args=(--codex "$install_dir/codex" --worktree "$build_dir")
 if [[ "$changed" == true ]]; then
