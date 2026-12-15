@@ -1,10 +1,12 @@
-"""Unit and integration tests for the overload-retry reverse proxy."""
+"""Black-box tests of the proxy against HTTP and WebSocket servers on loopback."""
 
 from __future__ import annotations
 
+import asyncio
 import gzip
 import json
-import sys
+import os
+import socket
 import unittest
 from pathlib import Path
 from typing import Any
@@ -12,20 +14,11 @@ from typing import Any
 import aiohttp
 from aiohttp import WSMsgType, web
 
-_SCRIPTS_DIR = str(Path(__file__).resolve().parents[2])
-if _SCRIPTS_DIR not in sys.path:
-    sys.path.insert(0, _SCRIPTS_DIR)
-
-from overload_retry_proxy import (  # noqa: E402
-    OVERLOAD_ERROR_CODE,
-    ProxyConfig,
-    ProxyStats,
-    create_app,
-    is_event_overload,
-    is_http_overload,
-    parse_sse_block,
-)
-
+PROXY_DIR = Path(__file__).resolve().parents[1]
+PROXY_BIN = Path(os.environ.get(
+    "PROXY_BIN", PROXY_DIR / "target/release/overload-retry-proxy",
+)).resolve()
+OVERLOAD_ERROR_CODE = "server_is_overloaded"
 RESPONSES_PATH = "/backend-api/codex/responses"
 
 
@@ -33,155 +26,75 @@ def _sse_event(payload: dict[str, Any]) -> bytes:
     return f"data: {json.dumps(payload)}\n\n".encode("utf-8")
 
 
-def _parse_sse_events(raw_body: bytes) -> list[dict[str, Any]]:
-    events: list[dict[str, Any]] = []
-    for block in raw_body.split(b"\n\n"):
-        if not block.strip():
-            continue
-        has_data, parsed = parse_sse_block(block + b"\n\n")
-        if has_data and parsed is not None:
-            events.append(parsed)
-    return events
+def _parse_sse_events(body: bytes) -> list[dict[str, Any]]:
+    return [
+        json.loads(line.removeprefix(b"data:"))
+        for line in body.splitlines()
+        if line.startswith(b"data:")
+    ]
 
 
 class _ProxyTestBase(unittest.IsolatedAsyncioTestCase):
-    """Starts a real upstream aiohttp server and a real proxy server on localhost."""
-
     async def start_servers(
         self,
         upstream_app: web.Application,
         *,
         max_retries: int = 0,
-        retry_delay_ms: int = 0,
-    ) -> tuple[str, ProxyStats]:
-        self._runners: list[web.AppRunner] = []
+    ) -> str:
+        upstream = web.AppRunner(upstream_app, shutdown_timeout=1)
+        await upstream.setup()
+        self.addAsyncCleanup(upstream.cleanup)
+        await web.TCPSite(upstream, "127.0.0.1", 0).start()
+        upstream_port = upstream.addresses[0][1]
 
-        upstream_runner = web.AppRunner(upstream_app)
-        await upstream_runner.setup()
-        self._runners.append(upstream_runner)
-        upstream_site = web.TCPSite(upstream_runner, "127.0.0.1", 0)
-        await upstream_site.start()
-        upstream_port = upstream_site._server.sockets[0].getsockname()[1]
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            proxy_port = listener.getsockname()[1]
 
-        stats = ProxyStats()
-        proxy_app = create_app(
-            ProxyConfig(
-                upstream=f"http://127.0.0.1:{upstream_port}",
-                host="127.0.0.1",
-                port=0,
-                retry_delay_ms=retry_delay_ms,
-                max_retries=max_retries,
-                log_level="error",
-            ),
-            stats=stats,
+        process = await asyncio.create_subprocess_exec(
+            str(PROXY_BIN),
+            "--host", "127.0.0.1",
+            "--port", str(proxy_port),
+            "--upstream", f"http://127.0.0.1:{upstream_port}",
+            "--max-retries", str(max_retries),
+            "--log-level", "error",
+            stdout=asyncio.subprocess.DEVNULL,
         )
-        proxy_runner = web.AppRunner(proxy_app)
-        await proxy_runner.setup()
-        self._runners.append(proxy_runner)
-        proxy_site = web.TCPSite(proxy_runner, "127.0.0.1", 0)
-        await proxy_site.start()
-        proxy_port = proxy_site._server.sockets[0].getsockname()[1]
+        self.addAsyncCleanup(self.stop, process)
+        self._client = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5))
+        self.addAsyncCleanup(self._client.close)
+        proxy_url = f"http://127.0.0.1:{proxy_port}"
 
-        self._client = aiohttp.ClientSession()
-        return f"http://127.0.0.1:{proxy_port}", stats
+        async with asyncio.timeout(5):
+            while True:
+                if process.returncode is not None:
+                    self.fail(f"Proxy exited with status {process.returncode}")
+                try:
+                    await self.read_health(proxy_url)
+                    break
+                except aiohttp.ClientConnectorError:
+                    await asyncio.sleep(0.01)
 
-    async def asyncTearDown(self) -> None:
-        client = getattr(self, "_client", None)
-        if client is not None and not client.closed:
-            await client.close()
+        return proxy_url
 
-        for runner in reversed(getattr(self, "_runners", [])):
-            await runner.cleanup()
+    async def stop(self, process: asyncio.subprocess.Process) -> None:
+        if process.returncode is not None:
+            return
+        process.terminate()
+        try:
+            await asyncio.wait_for(process.wait(), timeout=2)
+        except TimeoutError:
+            process.kill()
+            await process.wait()
 
+    async def read_health(self, proxy_url: str) -> dict[str, Any]:
+        async with self._client.get(f"{proxy_url}/_proxy/health") as response:
+            response.raise_for_status()
+            return await response.json()
 
-class DetectOverloadTests(unittest.TestCase):
-    """Unit tests for all four overload wire formats and negative cases."""
-
-    def test_format_a_http_503_overload(self) -> None:
-        body = json.dumps({
-            "error": {"code": OVERLOAD_ERROR_CODE, "message": "Try again later"},
-        }).encode("utf-8")
-        self.assertTrue(is_http_overload(503, body))
-        self.assertTrue(is_http_overload(503, body.decode("utf-8")))
-
-    def test_format_b_sse_or_ws_error_event(self) -> None:
-        event = {
-            "type": "error",
-            "error": {"code": OVERLOAD_ERROR_CODE, "message": "Overloaded"},
-        }
-        self.assertTrue(is_event_overload(event))
-        self.assertTrue(is_event_overload(json.dumps(event)))
-        self.assertTrue(is_event_overload(json.dumps(event).encode("utf-8")))
-
-    def test_format_c_ws_status_503_error_event(self) -> None:
-        with_status = {
-            "type": "error",
-            "status": 503,
-            "error": {"code": OVERLOAD_ERROR_CODE},
-        }
-        with_status_code = {
-            "type": "error",
-            "status_code": 503,
-            "error": {"code": OVERLOAD_ERROR_CODE},
-        }
-        self.assertTrue(is_event_overload(with_status))
-        self.assertTrue(is_event_overload(with_status_code))
-
-    def test_format_d_response_failed_event(self) -> None:
-        event = {
-            "type": "response.failed",
-            "response": {
-                "id": "resp_123",
-                "error": {"code": OVERLOAD_ERROR_CODE, "message": "Busy"},
-            },
-        }
-        self.assertTrue(is_event_overload(event))
-
-    def test_negative_cases(self) -> None:
-        overload_http = json.dumps({"error": {"code": OVERLOAD_ERROR_CODE}})
-        self.assertFalse(is_http_overload(500, overload_http))
-        self.assertFalse(is_http_overload(429, overload_http))
-        self.assertFalse(is_http_overload(503, '{"error": {"code": "rate_limit_exceeded"}}'))
-        self.assertFalse(is_http_overload(503, "not-json"))
-        self.assertFalse(is_http_overload(503, None))
-
-        self.assertFalse(
-            is_event_overload({
-                "type": "error",
-                "status": 500,
-                "error": {"code": OVERLOAD_ERROR_CODE},
-            })
-        )
-        self.assertFalse(
-            is_event_overload({
-                "type": "error",
-                "status_code": 429,
-                "error": {"code": OVERLOAD_ERROR_CODE},
-            })
-        )
-        self.assertFalse(
-            is_event_overload({
-                "type": "error",
-                "error": {"code": "rate_limit_exceeded"},
-            })
-        )
-        self.assertFalse(
-            is_event_overload({
-                "type": "response.failed",
-                "response": {"error": {"code": "server_error"}},
-            })
-        )
-        self.assertFalse(is_event_overload({"type": "response.failed", "response": "bad"}))
-        self.assertFalse(is_event_overload({"type": "response.completed"}))
-        self.assertFalse(is_event_overload("[1, 2, 3]"))
-        self.assertFalse(is_event_overload(None))
-
-    def test_parse_sse_block_variants(self) -> None:
-        self.assertEqual(parse_sse_block(b": keepalive\n\n"), (False, None))
-        self.assertEqual(parse_sse_block(b"data: [DONE]\n\n"), (True, None))
-        self.assertEqual(
-            parse_sse_block(b'data: {"type":"response.created"}\n\n'),
-            (True, {"type": "response.created"}),
+    def connect(self, url: str):
+        return self._client.ws_connect(
+            url, timeout=aiohttp.ClientWSTimeout(ws_receive=5, ws_close=1),
         )
 
 
@@ -212,7 +125,7 @@ class HttpProxyTests(_ProxyTestBase):
 
         upstream = web.Application()
         upstream.router.add_post(RESPONSES_PATH, handle_responses)
-        proxy_url, stats = await self.start_servers(upstream)
+        proxy_url = await self.start_servers(upstream)
 
         payload = b'{"model":"gpt-5","input":"hello"}'
         async with self._client.post(f"{proxy_url}{RESPONSES_PATH}", data=payload) as resp:
@@ -224,8 +137,9 @@ class HttpProxyTests(_ProxyTestBase):
             ["response.created", "response.output_text.delta", "response.completed"],
         )
         self.assertEqual(received_bodies, [payload, payload, payload])
-        self.assertEqual(stats.http_retries, 2)
-        self.assertEqual(stats.retries_total, 2)
+        stats = await self.read_health(proxy_url)
+        self.assertEqual(stats["http_retries"], 2)
+        self.assertEqual(stats["retries_total"], 2)
 
     async def test_format_b_and_d_pre_output_sse_retries(self) -> None:
         attempt = 0
@@ -268,7 +182,7 @@ class HttpProxyTests(_ProxyTestBase):
 
         upstream = web.Application()
         upstream.router.add_post(RESPONSES_PATH, handle_responses)
-        proxy_url, stats = await self.start_servers(upstream)
+        proxy_url = await self.start_servers(upstream)
 
         async with self._client.post(f"{proxy_url}{RESPONSES_PATH}", json={"input": "hi"}) as resp:
             self.assertEqual(resp.status, 200)
@@ -280,7 +194,7 @@ class HttpProxyTests(_ProxyTestBase):
             [event["type"] for event in events],
             ["response.created", "response.output_text.delta", "response.completed"],
         )
-        self.assertEqual(stats.http_retries, 2)
+        self.assertEqual((await self.read_health(proxy_url))["http_retries"], 2)
 
     async def test_non_overload_passthrough(self) -> None:
         calls = 0
@@ -301,7 +215,7 @@ class HttpProxyTests(_ProxyTestBase):
 
         upstream = web.Application()
         upstream.router.add_post(RESPONSES_PATH, handle_responses)
-        proxy_url, stats = await self.start_servers(upstream)
+        proxy_url = await self.start_servers(upstream)
 
         async with self._client.post(f"{proxy_url}{RESPONSES_PATH}", json={"input": "a"}) as resp1:
             self.assertEqual(resp1.status, 503)
@@ -312,7 +226,32 @@ class HttpProxyTests(_ProxyTestBase):
             self.assertEqual(await resp2.json(), {"error": {"code": "rate_limit_exceeded"}})
 
         self.assertEqual(calls, 2)
-        self.assertEqual(stats.http_retries, 0)
+        self.assertEqual((await self.read_health(proxy_url))["http_retries"], 0)
+
+    async def test_retry_limit_returns_last_overload(self) -> None:
+        calls = 0
+
+        async def handle_responses(request: web.Request) -> web.Response:
+            nonlocal calls
+            await request.read()
+            calls += 1
+            return web.json_response(
+                {"error": {"code": OVERLOAD_ERROR_CODE}, "attempt": calls},
+                status=503,
+            )
+
+        upstream = web.Application()
+        upstream.router.add_post(RESPONSES_PATH, handle_responses)
+        proxy_url = await self.start_servers(upstream, max_retries=1)
+
+        async with self._client.post(f"{proxy_url}{RESPONSES_PATH}", json={"input": "hi"}) as resp:
+            self.assertEqual(resp.status, 503)
+            self.assertEqual(
+                await resp.json(), {"error": {"code": OVERLOAD_ERROR_CODE}, "attempt": 2},
+            )
+
+        self.assertEqual(calls, 2)
+        self.assertEqual((await self.read_health(proxy_url))["http_retries"], 1)
 
     async def test_mid_stream_overload_passthrough(self) -> None:
         calls = 0
@@ -340,14 +279,14 @@ class HttpProxyTests(_ProxyTestBase):
 
         upstream = web.Application()
         upstream.router.add_post(RESPONSES_PATH, handle_responses)
-        proxy_url, stats = await self.start_servers(upstream)
+        proxy_url = await self.start_servers(upstream)
 
         async with self._client.post(f"{proxy_url}{RESPONSES_PATH}", json={"input": "hi"}) as resp:
             self.assertEqual(resp.status, 200)
             events = _parse_sse_events(await resp.read())
 
         self.assertEqual(calls, 1)
-        self.assertEqual(stats.http_retries, 0)
+        self.assertEqual((await self.read_health(proxy_url))["http_retries"], 0)
         self.assertEqual(
             [event["type"] for event in events],
             ["response.created", "response.output_text.delta", "error"],
@@ -365,7 +304,7 @@ class HttpProxyTests(_ProxyTestBase):
 
         upstream = web.Application()
         upstream.router.add_post(RESPONSES_PATH, handle_responses)
-        proxy_url, _ = await self.start_servers(upstream)
+        proxy_url = await self.start_servers(upstream)
 
         raw_payload = b'{"model":"gpt-5","input":"compressed"}'
         compressed_payload = gzip.compress(raw_payload)
@@ -397,7 +336,7 @@ class HttpProxyTests(_ProxyTestBase):
 
         upstream = web.Application()
         upstream.router.add_get("/backend-api/models", handle_models)
-        proxy_url, stats = await self.start_servers(upstream)
+        proxy_url = await self.start_servers(upstream)
 
         async with self._client.get(f"{proxy_url}/backend-api/models?client=codex") as resp:
             self.assertEqual(resp.status, 503)
@@ -405,7 +344,7 @@ class HttpProxyTests(_ProxyTestBase):
 
         self.assertEqual(calls, 1)
         self.assertEqual(body["query"], {"client": "codex"})
-        self.assertEqual(stats.http_retries, 0)
+        self.assertEqual((await self.read_health(proxy_url))["http_retries"], 0)
 
     async def test_health_endpoint_reports_stats(self) -> None:
         calls = 0
@@ -423,7 +362,7 @@ class HttpProxyTests(_ProxyTestBase):
 
         upstream = web.Application()
         upstream.router.add_post(RESPONSES_PATH, handle_responses)
-        proxy_url, _ = await self.start_servers(upstream)
+        proxy_url = await self.start_servers(upstream)
 
         async with self._client.get(f"{proxy_url}/_proxy/health") as initial_resp:
             self.assertEqual(initial_resp.status, 200)
@@ -464,11 +403,19 @@ class WsProxyTests(_ProxyTestBase):
         async def handle_ws(request: web.Request) -> web.StreamResponse:
             nonlocal handshake_attempts
             handshake_attempts += 1
-            if handshake_attempts <= 2:
-                return web.json_response(
-                    {"error": {"code": OVERLOAD_ERROR_CODE}},
-                    status=503,
-                )
+            overload = {"error": {"code": OVERLOAD_ERROR_CODE}}
+            if handshake_attempts == 1:
+                return web.json_response(overload, status=503)
+            if handshake_attempts == 2:
+                body = gzip.compress(json.dumps(overload).encode())
+                response = web.StreamResponse(status=503, headers={
+                    "Content-Type": "application/json",
+                    "Content-Encoding": "gzip",
+                })
+                await response.prepare(request)
+                await response.write(body[:12])
+                await response.write_eof(body[12:])
+                return response
 
             ws = web.WebSocketResponse()
             await ws.prepare(request)
@@ -482,9 +429,9 @@ class WsProxyTests(_ProxyTestBase):
 
         upstream = web.Application()
         upstream.router.add_get(RESPONSES_PATH, handle_ws)
-        proxy_url, stats = await self.start_servers(upstream)
+        proxy_url = await self.start_servers(upstream)
 
-        async with self._client.ws_connect(f"{proxy_url}{RESPONSES_PATH}") as ws:
+        async with self.connect(f"{proxy_url}{RESPONSES_PATH}") as ws:
             await ws.send_json({"type": "response.create", "input": "hello"})
             received = [await ws.receive_json() for _ in range(3)]
 
@@ -493,7 +440,39 @@ class WsProxyTests(_ProxyTestBase):
             [frame["type"] for frame in received],
             ["response.created", "response.output_text.delta", "response.completed"],
         )
-        self.assertEqual(stats.ws_retries, 2)
+        self.assertEqual((await self.read_health(proxy_url))["ws_retries"], 2)
+
+    async def test_protocol_headers_and_close_code(self) -> None:
+        received_headers: dict[str, str] = {}
+
+        async def handle_ws(request: web.Request) -> web.WebSocketResponse:
+            received_headers.update(request.headers)
+            ws = web.WebSocketResponse(protocols=("responses",))
+            await ws.prepare(request)
+            await ws.send_bytes(await ws.receive_bytes())
+            await ws.close(code=1008)
+            return ws
+
+        upstream = web.Application()
+        upstream.router.add_get(RESPONSES_PATH, handle_ws)
+        proxy_url = await self.start_servers(upstream)
+
+        async with self._client.ws_connect(
+            f"{proxy_url}{RESPONSES_PATH}",
+            protocols=("codex", "responses"),
+            headers={"Authorization": "Bearer test-only", "Origin": "http://localhost"},
+            autoclose=False,
+            timeout=aiohttp.ClientWSTimeout(ws_receive=5, ws_close=1),
+        ) as ws:
+            self.assertEqual(ws.protocol, "responses")
+            await ws.send_bytes(b"binary")
+            self.assertEqual(await ws.receive_bytes(), b"binary")
+            close = await ws.receive()
+            self.assertEqual((close.type, close.data), (WSMsgType.CLOSE, 1008))
+
+        self.assertEqual(received_headers["Authorization"], "Bearer test-only")
+        self.assertEqual(received_headers["Origin"], "http://localhost")
+        self.assertEqual((await self.read_health(proxy_url))["ws_retries"], 0)
 
     async def test_format_b_c_d_frame_retries_and_reconnect_after_close(self) -> None:
         connections = 0
@@ -541,9 +520,9 @@ class WsProxyTests(_ProxyTestBase):
 
         upstream = web.Application()
         upstream.router.add_get(RESPONSES_PATH, handle_ws)
-        proxy_url, stats = await self.start_servers(upstream)
+        proxy_url = await self.start_servers(upstream)
 
-        async with self._client.ws_connect(f"{proxy_url}{RESPONSES_PATH}") as ws:
+        async with self.connect(f"{proxy_url}{RESPONSES_PATH}") as ws:
             await ws.send_json({"type": "response.create", "input": "retry-me"})
             received = [await ws.receive_json() for _ in range(3)]
 
@@ -552,9 +531,9 @@ class WsProxyTests(_ProxyTestBase):
         self.assertEqual(received[0], {"type": "response.created", "attempt": 4})
         self.assertEqual(received[1]["delta"], "recovered")
         self.assertEqual(received[2]["type"], "response.completed")
-        self.assertEqual(stats.ws_retries, 3)
+        self.assertEqual((await self.read_health(proxy_url))["ws_retries"], 3)
 
-    async def test_multi_turn_on_same_ws(self) -> None:
+    async def test_retry_window_resets_for_each_turn(self) -> None:
         seen_inputs: list[str] = []
 
         async def handle_ws(request: web.Request) -> web.WebSocketResponse:
@@ -571,7 +550,10 @@ class WsProxyTests(_ProxyTestBase):
                 if payload["input"] == "turn-1":
                     await ws.send_json({"type": "response.created", "turn": 1})
                     await ws.send_json({"type": "response.output_text.delta", "delta": "one"})
-                    await ws.send_json({"type": "response.completed", "turn": 1})
+                    await ws.send_json({
+                        "type": "error",
+                        "error": {"code": OVERLOAD_ERROR_CODE},
+                    })
                 else:
                     turn2_attempts += 1
                     if turn2_attempts == 1:
@@ -590,9 +572,9 @@ class WsProxyTests(_ProxyTestBase):
 
         upstream = web.Application()
         upstream.router.add_get(RESPONSES_PATH, handle_ws)
-        proxy_url, stats = await self.start_servers(upstream)
+        proxy_url = await self.start_servers(upstream, max_retries=1)
 
-        async with self._client.ws_connect(f"{proxy_url}{RESPONSES_PATH}") as ws:
+        async with self.connect(f"{proxy_url}{RESPONSES_PATH}") as ws:
             await ws.send_json({"type": "response.create", "input": "turn-1"})
             turn1_events = [await ws.receive_json() for _ in range(3)]
 
@@ -600,9 +582,10 @@ class WsProxyTests(_ProxyTestBase):
             turn2_events = [await ws.receive_json() for _ in range(3)]
 
         self.assertEqual(turn1_events[1]["delta"], "one")
+        self.assertEqual(turn1_events[2]["error"]["code"], OVERLOAD_ERROR_CODE)
         self.assertEqual(turn2_events[1]["delta"], "two")
         self.assertEqual(seen_inputs, ["turn-1", "turn-2", "turn-2"])
-        self.assertEqual(stats.ws_retries, 1)
+        self.assertEqual((await self.read_health(proxy_url))["ws_retries"], 1)
 
     async def test_non_overload_passthrough(self) -> None:
         handshake_calls = 0
@@ -629,20 +612,20 @@ class WsProxyTests(_ProxyTestBase):
         upstream = web.Application()
         upstream.router.add_get("/handshake/responses", handle_ws_handshake_error)
         upstream.router.add_get("/frame/responses", handle_ws_frame_error)
-        proxy_url, stats = await self.start_servers(upstream)
+        proxy_url = await self.start_servers(upstream)
 
         with self.assertRaises(aiohttp.WSServerHandshakeError) as ctx:
-            async with self._client.ws_connect(f"{proxy_url}/handshake/responses"):
+            async with self.connect(f"{proxy_url}/handshake/responses"):
                 pass
         self.assertEqual(ctx.exception.status, 503)
         self.assertEqual(handshake_calls, 1)
 
-        async with self._client.ws_connect(f"{proxy_url}/frame/responses") as ws:
+        async with self.connect(f"{proxy_url}/frame/responses") as ws:
             await ws.send_json({"type": "response.create", "input": "hello"})
             frame = await ws.receive_json()
 
         self.assertEqual(frame["error"]["code"], "rate_limit_exceeded")
-        self.assertEqual(stats.ws_retries, 0)
+        self.assertEqual((await self.read_health(proxy_url))["ws_retries"], 0)
 
 
 if __name__ == "__main__":
