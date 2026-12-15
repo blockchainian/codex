@@ -6,7 +6,7 @@ build_dir="${2:?usage: install.sh RELEASE_DIR BUILD_WORKTREE}"
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 install_dir="$HOME/.local/share/codex-customized/bin"
 legacy_dir="$HOME/Code/blockchainian/dot/darwin/bin"
-link_dirs=("$HOME/.local/bin" "$HOME/.codex/packages/standalone/current")
+link_dirs=("$HOME/.local/bin")
 binaries=(codex codex-code-mode-host codex-responses-api-proxy)
 staged=()
 copy_temps=()
@@ -104,7 +104,6 @@ python3 "$script_dir/daemon.py" "$install_dir/codex"
 finish_args=(--codex "$install_dir/codex" --worktree "$build_dir")
 if [[ "$changed" == true ]]; then
     echo "Installed $version to $install_dir"
-    finish_args+=(--restart)
 else
     echo "Already installed: $version"
 fi
