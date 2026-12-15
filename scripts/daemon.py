@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install the launchd agent for the customized Codex app-server daemon."""
+"""Install the launchd agent for the official Codex app-server daemon."""
 
 import os
 import plistlib
@@ -11,7 +11,7 @@ from pathlib import Path
 LABEL = "local.codex-app-server-daemon"
 HOME = Path.home()
 PLIST = HOME / "Library/LaunchAgents" / f"{LABEL}.plist"
-DEFAULT_BINARY = HOME / ".local/share/codex-customized/bin/codex"
+DEFAULT_BINARY = HOME / ".codex/packages/app-server-daemon/current/bin/codex"
 LOG = HOME / ".local/state/codex-customized/daemon.log"
 DOMAIN = f"gui/{os.getuid()}"
 DEFAULT_PATH = (str(HOME / ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin")
