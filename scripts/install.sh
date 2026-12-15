@@ -101,17 +101,12 @@ done
 
 python3 "$script_dir/daemon.py"
 
-finish_args=(--codex "$install_dir/codex" --worktree "$build_dir")
 if [[ "$changed" == true ]]; then
     echo "Installed $version to $install_dir"
 else
     echo "Already installed: $version"
 fi
-restart_log="$HOME/.codex/app-server-daemon/customized-app-server.stderr.log"
-mkdir -p "$(dirname "$restart_log")"
-(
-    cd "$HOME/Code"
-    nohup "$script_dir/restart-daemon.sh" "${finish_args[@]}" \
-        </dev/null >"$restart_log" 2>&1 &
-)
-echo "Completion task started; final COMPLETE, FAILED, or TIMEOUT result: $restart_log"
+finish_log="$HOME/.codex/app-server-daemon/customized-app-server.stderr.log"
+mkdir -p "$(dirname "$finish_log")"
+nohup "$script_dir/finish-deploy.sh" "$build_dir" </dev/null >"$finish_log" 2>&1 &
+echo "Completion task started; final COMPLETE or FAILED result: $finish_log"
