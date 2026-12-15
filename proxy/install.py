@@ -18,13 +18,13 @@ import time
 
 
 ROOT = Path(__file__).resolve().parent
-NAME = "codex-api-proxy"
-LABEL = f"local.{NAME}"
-PLIST_TEMPLATE = ROOT / "launch-agents" / f"{LABEL}.plist"
+PROXY_NAME = "codex-api-proxy"
+LAUNCH_AGENT_LABEL = f"local.{PROXY_NAME}"
+LAUNCH_AGENT_TEMPLATE = ROOT / "launch-agents" / f"{LAUNCH_AGENT_LABEL}.plist"
 HOST = "127.0.0.1"
 PORT = 20000
-DOMAIN = f"gui/{os.getuid()}"
-SERVICE = f"{DOMAIN}/{LABEL}"
+LAUNCHD_DOMAIN = f"gui/{os.getuid()}"
+LAUNCHD_SERVICE_TARGET = f"{LAUNCHD_DOMAIN}/{LAUNCH_AGENT_LABEL}"
 
 
 def build():
@@ -34,7 +34,7 @@ def build():
         cwd=ROOT,
         check=True,
     )
-    return target / "release" / NAME
+    return target / "release" / PROXY_NAME
 
 
 def install_binary(source, destination):
@@ -49,17 +49,17 @@ def install_binary(source, destination):
 
     destination.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=destination.parent) as directory:
-        staged = Path(directory) / NAME
+        staged = Path(directory) / PROXY_NAME
         shutil.copyfile(source, staged)
         staged.chmod(0o755)
         staged.replace(destination)
 
 
-def install_plist(destination, binary, log):
-    with PLIST_TEMPLATE.open("rb") as template:
+def write_launch_agent_plist(destination, binary, proxy_log):
+    with LAUNCH_AGENT_TEMPLATE.open("rb") as template:
         config = plistlib.load(template)
     config["ProgramArguments"][0] = str(binary)
-    config["StandardErrorPath"] = str(log)
+    config["StandardErrorPath"] = str(proxy_log)
 
     if destination.is_symlink() or (destination.exists() and not destination.is_file()):
         raise ValueError(f"unexpected plist destination: {destination}")
@@ -71,14 +71,17 @@ def install_plist(destination, binary, log):
         staged.replace(destination)
 
 
-def read_job():
+def read_launch_agent_status():
     result = subprocess.run(
-        ["launchctl", "print", SERVICE], capture_output=True, text=True, check=False
+        ["launchctl", "print", LAUNCHD_SERVICE_TARGET],
+        capture_output=True,
+        text=True,
+        check=False,
     )
     return result.stdout if result.returncode == 0 else ""
 
 
-def is_ready(job):
+def is_proxy_ready(job):
     pid = re.search(r"^\s*pid = (\d+)$", job, re.MULTILINE)
     if not pid:
         return False
@@ -111,14 +114,14 @@ def is_ready(job):
         connection.close()
 
 
-def start_service(plist, log):
-    if read_job():
-        subprocess.run(["launchctl", "bootout", SERVICE], check=True)
+def load_launch_agent(launch_agent_plist, proxy_log):
+    if read_launch_agent_status():
+        subprocess.run(["launchctl", "bootout", LAUNCHD_SERVICE_TARGET], check=True)
 
     deadline = time.monotonic() + 10
     while True:
         result = subprocess.run(
-            ["launchctl", "bootstrap", DOMAIN, plist],
+            ["launchctl", "bootstrap", LAUNCHD_DOMAIN, launch_agent_plist],
             capture_output=True,
             text=True,
             check=False,
@@ -126,15 +129,19 @@ def start_service(plist, log):
         if result.returncode == 0:
             break
         if time.monotonic() >= deadline:
-            raise RuntimeError(f"could not load {SERVICE}: {result.stderr.strip()}")
+            raise RuntimeError(
+                f"could not load {LAUNCHD_SERVICE_TARGET}: {result.stderr.strip()}"
+            )
         time.sleep(0.25)
 
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
-        if is_ready(read_job()):
+        if is_proxy_ready(read_launch_agent_status()):
             return
         time.sleep(0.25)
-    raise RuntimeError(f"{LABEL} did not start on {HOST}:{PORT}; see {log}")
+    raise RuntimeError(
+        f"{LAUNCH_AGENT_LABEL} did not start on {HOST}:{PORT}; see {proxy_log}"
+    )
 
 
 def main():
@@ -143,21 +150,21 @@ def main():
         sys.exit("install.py: macOS required")
 
     home = Path.home()
-    binary = home / ".local/share/codex-customized" / NAME / NAME
-    plist = home / "Library/LaunchAgents" / f"{LABEL}.plist"
-    log = home / ".local/state/codex-customized" / f"{NAME}.log"
+    binary = home / ".local/share/codex-customized" / PROXY_NAME / PROXY_NAME
+    launch_agent_plist = home / "Library/LaunchAgents" / f"{LAUNCH_AGENT_LABEL}.plist"
+    proxy_log = home / ".local/state/codex-customized" / f"{PROXY_NAME}.log"
 
     try:
-        log.parent.mkdir(parents=True, exist_ok=True)
-        with log.with_suffix(".install.lock").open("a") as lock:
+        proxy_log.parent.mkdir(parents=True, exist_ok=True)
+        with proxy_log.with_suffix(".install.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             install_binary(build(), binary)
-            install_plist(plist, binary, log)
-            start_service(plist, log)
+            write_launch_agent_plist(launch_agent_plist, binary, proxy_log)
+            load_launch_agent(launch_agent_plist, proxy_log)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         sys.exit(f"install.py: {error}")
 
-    print(f"{LABEL} is running at http://{HOST}:{PORT}")
+    print(f"{LAUNCH_AGENT_LABEL} is running at http://{HOST}:{PORT}")
 
 
 if __name__ == "__main__":
