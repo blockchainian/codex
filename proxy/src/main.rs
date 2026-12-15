@@ -19,7 +19,7 @@ use tracing::level_filters::LevelFilter;
 struct Args {
     #[arg(long, default_value = "127.0.0.1")]
     host: String,
-    #[arg(long, default_value_t = 8787)]
+    #[arg(long, default_value_t = 20000)]
     port: u16,
     #[arg(long, default_value = "https://chatgpt.com")]
     upstream: reqwest::Url,
