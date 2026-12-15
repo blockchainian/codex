@@ -23,11 +23,12 @@ pub async fn forward(
     parts.headers.remove(header::HOST);
     parts.headers.remove(header::ACCEPT_ENCODING);
 
+    let can_replay = parts.method == Method::POST && responses;
     let upstream = proxy
         .client
-        .request(parts.method.clone(), url)
+        .request(parts.method, url)
         .headers(parts.headers);
-    if parts.method != Method::POST || !responses {
+    if !can_replay {
         let response = upstream
             .body(reqwest::Body::wrap_stream(body.into_data_stream()))
             .send()
@@ -77,10 +78,8 @@ fn is_sse(response: &reqwest::Response) -> bool {
         .get(header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
         .is_some_and(|value| {
-            value
-                .split(';')
-                .next()
-                .is_some_and(|media| media.trim().eq_ignore_ascii_case("text/event-stream"))
+            let media = value.split_once(';').map_or(value, |(media, _)| media);
+            media.trim().eq_ignore_ascii_case("text/event-stream")
         })
 }
 

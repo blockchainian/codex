@@ -33,7 +33,7 @@ pub struct Proxy {
     ws_retries: AtomicU64,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub enum Transport {
     Http,
     WebSocket,

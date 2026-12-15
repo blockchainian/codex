@@ -203,7 +203,7 @@ async fn relay(
 
         match frame {
             Some(Ok(Message::Ping(_))) => upstream.flush().await?,
-            Some(Ok(Message::Pong(_) | Message::Frame(_))) => {}
+            Some(Ok(Message::Pong(_))) => {}
             Some(Ok(frame @ (Message::Text(_) | Message::Binary(_)))) => {
                 if let Some(active) = &mut turn {
                     active.resent = false;
