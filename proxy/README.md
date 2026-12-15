@@ -17,13 +17,13 @@ cargo run --locked --release --manifest-path proxy/Cargo.toml
 在仓库根目录构建并安装二进制。
 
 ```sh
-binary="$HOME/.local/share/codex-customized/overload-retry-proxy/overload-retry-proxy"
+binary="$HOME/.local/share/codex-customized/codex-api-proxy/codex-api-proxy"
 cargo build --locked --release --manifest-path proxy/Cargo.toml --target-dir proxy/target
 mkdir -p "$(dirname "$binary")"
-install -m 755 proxy/target/release/overload-retry-proxy "$binary"
+install -m 755 proxy/target/release/codex-api-proxy "$binary"
 ```
 
-首次安装时复制 LaunchAgent 配置并填写绝对路径。
+首次安装时复制 LaunchAgent 配置并填写绝对路径。更改二进制路径时，先用 `launchctl bootout "gui/$(id -u)/local.codex-api-proxy"` 卸载已加载的配置，再执行下面的步骤。
 
 ```sh
 agent="$HOME/Library/LaunchAgents/local.codex-api-proxy.plist"

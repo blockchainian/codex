@@ -37,7 +37,7 @@ pub struct Proxy {
 impl Proxy {
     pub async fn start(router: Router, max_retries: usize) -> Self {
         let (address, upstream) = serve(router).await;
-        let mut process = Command::new(env!("CARGO_BIN_EXE_overload-retry-proxy"))
+        let mut process = Command::new(env!("CARGO_BIN_EXE_codex-api-proxy"))
             .args([
                 "--host",
                 "127.0.0.1",
